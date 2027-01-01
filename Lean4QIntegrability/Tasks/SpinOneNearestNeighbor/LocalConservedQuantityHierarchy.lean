@@ -86,6 +86,9 @@ nonrec abbrev minimalMotzkinI : Prop :=
 nonrec abbrev minimalMotzkinII : Prop :=
   Claim SpinOneNearestNeighbor.periodic LocalConservedQuantityHierarchy.periodic SpinOneNearestNeighbor.minimalMotzkinII
 
+nonrec abbrev potts : Prop :=
+  Claim SpinOneNearestNeighbor.periodic LocalConservedQuantityHierarchy.periodic SpinOneNearestNeighbor.potts
+
 nonrec abbrev pureBiquadratic : Prop :=
   Claim SpinOneNearestNeighbor.periodic LocalConservedQuantityHierarchy.periodic SpinOneNearestNeighbor.pureBiquadratic
 
@@ -97,6 +100,9 @@ nonrec abbrev quadraticIsing : Prop :=
 
 nonrec abbrev rankOneCommonProjector : Prop :=
   Claim SpinOneNearestNeighbor.periodic LocalConservedQuantityHierarchy.periodic SpinOneNearestNeighbor.rankOneCommonProjector
+
+nonrec abbrev superintegrablePotts : Prop :=
+  Claim SpinOneNearestNeighbor.periodic LocalConservedQuantityHierarchy.periodic SpinOneNearestNeighbor.superintegrablePotts
 
 nonrec abbrev sw1 : Prop :=
   FailsClaim SpinOneNearestNeighbor.periodic LocalConservedQuantityHierarchy.periodic SpinOneNearestNeighbor.sw1
