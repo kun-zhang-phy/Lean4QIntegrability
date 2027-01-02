@@ -1,6 +1,6 @@
 module
 
-public import Lean4QIntegrability.Tasks.SpinOneNearestNeighbor.LocalConservedQuantityHierarchy
+public import Lean4QIntegrability.Tasks.SpinOneNearestNeighbor.LocalConservedQuantityHierarchy.Periodic.Potts
 import Lean4QIntegrability.Results.SpinOneNearestNeighbor.LocalConservedQuantityHierarchy.PottsFamily
 import Lean4QIntegrability.Models.SpinOneNearestNeighbor.Lemmas
 
