@@ -47,6 +47,11 @@ class PreflightTests(unittest.TestCase):
             result = preflight.main()
         return result, json.loads(stdout.getvalue())
 
+    def test_missing_target_branch_does_not_authorize_the_candidate_tree(self):
+        with patch.object(check_pr, "git", return_value=""):
+            with self.assertRaisesRegex(ValueError, "--base"):
+                preflight.baseline(None)
+
     def test_optional_pr_text_and_skipped_lean_checks(self):
         code, data = self.run_cli()
         self.assertEqual(
@@ -106,15 +111,17 @@ class PreflightTests(unittest.TestCase):
         self.issues.return_value = [
             ("T", "missing", "missing receipt"),
             ("U", "orphan", "orphan"),
+            ("G", "different_proof", "G -> L: different proof of L"),
         ]
         code, data = self.run_cli()
         self.assertEqual((code, data["status"]), (1, "needs_changes"))
-        missing, orphan = data["checks"]["receipt-metadata"]["issues"]
+        missing, orphan, different = data["checks"]["receipt-metadata"]["issues"]
         self.assertEqual(
             missing["command"],
             "python3 verifier/check.py T --self-test --receipt catalog/results/T.json",
         )
         self.assertNotIn("command", orphan)
+        self.assertNotIn("command", different)
         self.assertTrue(data["waiting_on_review"])
 
     def test_invalid_registration_cannot_produce_a_pass_or_pollute_json(self):

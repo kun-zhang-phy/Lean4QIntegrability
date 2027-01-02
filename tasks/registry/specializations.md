@@ -4,7 +4,7 @@ English | [中文](specializations.zh.md)
 
 Register a specialization when a parameter substitution on the **same boundary** gives exactly equal Hamiltonians at every allowed size. This includes subdomain inclusion within one model. Check the [three mathematical conditions](#what-a-specialization-asserts) or use the [specialization form](https://github.com/rainshed/Lean4QIntegrability/issues/new?template=specialization.yml).
 
-For a constant shift, overall factor, change of basis or comparison across boundaries, state a theorem in the [knowledge base](../../catalog/knowledge/README.md).
+For a constant shift, overall factor, change of basis or comparison across boundaries, propose a research question or, after verification, nominate a theorem for the [knowledge base](../../catalog/knowledge/README.md).
 
 ## Register in three steps
 
@@ -95,3 +95,5 @@ An end with restricted sizes uses `Model.restrictSizes`. Within one model with m
 ### Conclusions carried to the special side
 
 A final result on the general subdomain can carry to the special one without another `[[task]]`. See [how relations carry conclusions](relations/README.md#how-conclusions-are-carried) for corollaries, proof selection and conflicting expectations.
+
+To check a counterexample, [inspect](../../docs/local_setup.md#inspect-a-target) `XXZ_periodic_xx_specializes_XXZ_zeroField` and `XXZ_HokkyoNonintegrability_periodic_xx`. With both verified, inapplicability on `xx` rules out a proposed `fails` throughout `zeroField`, which would require applicability everywhere. The diagnostic applies only to paths requiring that premise. Missing specialization evidence leaves that inference pending.

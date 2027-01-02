@@ -28,6 +28,12 @@ For a PR into the default branch, [the status reporter](../tasks/merge_status.py
 
 For changes outside the data paths accepted by `guarded`, including workflows, check tools and executable review files such as `target.py` and `hooks.py`, the gate requires a PR opened by the repository owner from a branch of this repository. When taking over a change, link the original PR and credit its author.
 
+## Knowledge catalog
+
+The `status` job runs the [catalog check](../tasks/check_knowledge_catalog.py) even for a change confined to articles. It checks each claim against the selected proof, its premises and their verification records. The `core` job separately replays proofs. An article requires a [maintainer’s decision](../catalog/knowledge/README.md) as well.
+
+Register each criterion relation once in the [registry](../tasks/registry/relations/README.md). Articles in `catalog/knowledge/` cite its ID and the verified targets they cover. Run `python3 tasks/check_knowledge_catalog.py --check` on the current files to check admission or withdrawal.
+
 ## Signed checks
 
 The [signature table](pull_requests.md#checks-that-need-a-signature) links each review procedure. On a PR the checks use `--awaiting` to report missing signatures, outdated signed reviews and outstanding approvals. A check can pass with a nonempty list while the gate remains pending. Other errors fail the check. Outside PRs, outstanding signatures also fail the check. See [the output format](../tasks/awaiting.py).

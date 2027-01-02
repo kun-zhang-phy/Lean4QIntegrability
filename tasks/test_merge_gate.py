@@ -408,6 +408,22 @@ class WorkflowTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertIn("    if: *check-content\n", self.jobs[name])
 
+    def test_catalog_checks_every_claim_even_without_a_lean_job(self):
+        job = self.jobs["status"]
+        self.assertIn("test_check_knowledge_catalog.py", job)
+        step, = (s for s in job.split("      - ") if "tasks/check_knowledge_catalog.py" in s)
+        self.assertNotIn("if:", step)
+        self.assertNotIn("continue-on-error:", step)
+        script = step.split("run:", 1)[1]
+        for code in (0, 1):
+            with self.subTest(code=code):
+                result = subprocess.run(
+                    ["bash", "-e", "-c", 'python3() { echo "$*"; return "$CODE"; }\n' + script],
+                    env={"CODE": str(code)}, capture_output=True, text=True,
+                )
+                self.assertEqual(result.stdout.strip(), "tasks/check_knowledge_catalog.py --check")
+                self.assertEqual(result.returncode, code, result.stderr)
+
     def test_all_lean_jobs_require_successful_preflight(self):
         for job, flag in SCOPED.items():
             with self.subTest(job=job):

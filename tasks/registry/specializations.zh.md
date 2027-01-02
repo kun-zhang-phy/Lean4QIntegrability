@@ -4,7 +4,7 @@
 
 在**同一边界**下代入参数后，两端的哈密顿量在每个允许尺寸上都完全相同，就可以登记特化。同一模型内的子域包含也是特化。先核对[三项数学条件](#一条特化断言什么)，也可直接填[特化表单](https://github.com/rainshed/Lean4QIntegrability/issues/new?template=specialization.yml)。
 
-若相差常数项、整体因子或基变换，或要比较不同边界，请将对应关系写成[知识库定理](../../catalog/knowledge/README.zh.md)。
+若相差常数项、整体因子或基变换，或要比较不同边界，可先提出研究问题，验收后再提名为[知识库定理](../../catalog/knowledge/README.zh.md)。
 
 ## 三步登记
 
@@ -95,3 +95,5 @@ map_lean = { module = "Lean4QIntegrability.Models.XXZ.ParameterMap", declaration
 ### 推出的结论
 
 已有一般子域上的定稿结果时，无需为特例重复登记 `[[task]]`。特化沿一般到特例的方向传递。如何生成推论、选择证明和判断预期冲突，见[关系怎样传递结论](relations/README.zh.md#结论怎么传递)。
+
+核对反例时，可[查询](../../docs/local_setup.zh.md#按目标核对证据) `XXZ_periodic_xx_specializes_XXZ_zeroField` 和 `XXZ_HokkyoNonintegrability_periodic_xx`。两者均已验收时，`xx` 上不适用就排除了 `zeroField` 全域 `fails` 的可能，因为后者要求处处适用。该诊断只针对需要这项前提的路径。若缺少特化证据，这一步推理仍待核对。

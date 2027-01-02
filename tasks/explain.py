@@ -14,29 +14,33 @@ from dataclasses import asdict
 
 import generate
 from catalog_paths import model_term, selected_proof
-from check_core import expected_receipt, receipt_context, receipt_mismatches
-from proof_graph import independent_inputs, select
+from proof_evidence import Evidence
+from proof_graph import independent_inputs
+from relation_documents import reader_links
 from relations import GRAMMAR, SPECIALIZE
 from scoped import Region
 
 
 class Survey:
-    def __init__(self, root, *, index=None):
-        self.root = root
-        self.index = generate.targets(root) if index is None else index
-        self.registered = {
-            task.target for task in generate.registered(root)[0] if not task.get("draft")
-        }
+    def __init__(self, root, *, index=None, evidence=None, language="en"):
+        self.evidence = evidence or Evidence(root, index=index)
+        if self.evidence.root != root:
+            raise ValueError("The proof survey and evidence must use the same checkout")
+        self.index = self.evidence.index
+        self.tasks = {task.target: task for task in generate.registered(root)[0] if task.valid}
+        self.links = reader_links(root, language)
+        self.language = language
         self.models = generate.catalog("models", root)
         self.criteria = generate.catalog("criteria", root)
-        rows = generate.relations(root)[2]
+        self.rows = rows = self.evidence.rows
+        self.relations = {r["target"]: r for r in rows if r["target"]}
         self.missing = {r["target"]: r["missing"] for r in rows if r["missing"]}
         results = {k: v for k, v in self.index.items() if "expectation" in v}
         # Read what the generator composes from, and construct none of it here: the
         # trials start where discovery starts, so a final registration without a
         # Lean proposition shows as a gap; a bare registration for a missing
         # proposition is no evidence; and a draft keeps its own target.
-        chosen = generate.proof_search(root, rows=rows)
+        chosen = self.evidence.search
         self.roots, self.routes = chosen.roots, chosen.routes
         self.expectations, self.drafts = chosen.expectations, chosen.drafts
         self.choices = defaultdict(list)
@@ -45,7 +49,7 @@ class Survey:
 
         # A proof found with a goal removed might use a different route
         # from the one verified for an intermediate result.
-        self.selected = select(self.routes, self.roots, expectations=self.expectations)
+        self.selected = self.evidence.selected
         self.outside = {
             (Region.of(row, self.models), row["criterion"]): name
             for name, row in results.items() if row["expectation"] == "not_applicable"
@@ -56,39 +60,6 @@ class Survey:
                 general = Region.of(row, self.models, "general_")
                 self.specializations[general].append((name, Region.of(row, self.models)))
 
-    def _receipt(self, name):
-        """Check the stated proposition and selected proof, including self-tests."""
-        entry = self.index[name]
-        choice = selected_proof(self.roots.get(name, {}), entry)
-        path = f"catalog/results/{name}.json"
-        try:
-            stored = json.loads((self.root / path).read_text())
-            common = receipt_context(self.root)
-        except (OSError, ValueError):
-            return None
-        if not isinstance(stored, dict) or not choice.get("proof_module"):
-            return None
-        # The comparison of tasks/check_core.py, so the two never disagree.
-        expected = expected_receipt(common, name, entry, choice, stored)
-        return None if receipt_mismatches(stored, expected) else path
-
-    def _records(self, names, proofs):
-        """Walk the actual proof tree. A missing or mismatched record stays visible."""
-        records = {}
-
-        def visit(name, proof):
-            if not proof or proof != self.selected.get(name):
-                records[name] = None
-            elif name not in records:
-                records[name] = self._receipt(name)
-            if proof and proof.route:
-                for dep, part in zip(proof.route.dependencies, proof.parts, strict=True):
-                    visit(dep, part)
-
-        for name in names:
-            visit(name, proofs.get(name))
-        return records
-
     def _counterexample(self, trial):
         """Refute whole-domain failure using a verified, nonempty special case."""
         region = trial.region
@@ -96,7 +67,7 @@ class Survey:
             outside = self.outside.get((special, trial.criterion))
             if not outside:
                 continue
-            records = self._records((outside, edge), self.selected)
+            records = self.evidence.records_for((outside, edge), self.selected)
             if trial.target in records or not all(records.values()):
                 continue
             model = self.models[region.model]
@@ -166,7 +137,7 @@ class Survey:
         counterexample, records = None, {}
         if complete and stated and route.expectation != stated:
             status = "conflict"
-            records = self._records(
+            records = self.evidence.records_for(
                 (*trial.inputs, trial.target),
                 {**proofs, trial.target: self.selected.get(trial.target)},
             )
@@ -204,27 +175,81 @@ class Survey:
             "complete": complete,
         }
 
+    def summary(self, target):
+        """The same scope, sources and proof status for both reader queries."""
+        task = self.tasks.get(target)
+        entry = self.index.get(target) or self.relations.get(target) or task or {}
+        pending = None
+        if target not in self.index and (entry or target not in self.evidence.auxiliary):
+            pending = "draft" if task and task.get("draft") else "waiting"
+        summary = self.evidence.summary(target, pending=pending)
+        summary.update(self.links.get(target, {}))
+        if pending:
+            summary.pop("catalog", None)
+        domain = entry.get("domain")
+        scope = domain if isinstance(domain, dict) and domain.get("model") else entry
+        if scope.get("model") and entry.get("kind") != "whole":
+            model = self.models.get(scope["model"], {})
+            summary["system"] = model.get("system")
+            summary["sizes"] = model.get("sizes", {}).get(scope.get("condition"))
+        elif entry.get("criteria"):
+            summary["system"] = self.criteria.get(entry["criteria"][0], {}).get("system")
+        if entry.get("general_model"):
+            general = self.models.get(entry["general_model"], {})
+            summary["general_sizes"] = general.get("sizes", {}).get(entry["general_condition"])
+        if target in self.relations:
+            row = self.relations[target]
+            summary.update({k: row[k] for k in ("registry", "line", "map", "map_lean") if k in row})
+            if row["missing"]:
+                summary["missing"] = row["missing"]
+        if task:
+            summary.update(
+                registry=task.path.relative_to(self.evidence.root).as_posix(),
+                line=task.line,
+                scientific_status=task.get("scientific_status"),
+                reference=task.get("reference"),
+                locator=(task.get("locator_zh") if self.language == "zh" else None)
+                or task.get("locator") or task.get("locator_zh"),
+            )
+        if "origin" in entry:
+            summary["origin"] = entry["origin"]
+        return summary
+
     def explain(self, target):
-        entry = self.index.get(target, {})
+        entry = self.index.get(target) or self.relations.get(target, {})
+        task = self.tasks.get(target)
         choices = self.choices.get(target, ())
+        auxiliary = None if task or entry else self.evidence.auxiliary.get(target)
+        summary = self.summary(target)
         # These propositions supply premises for result proofs. They don't have
         # a holds/fails expectation or candidate result paths of their own.
-        if "kind" in entry:
-            proof = self.selected.get(target)
+        if "kind" in entry or auxiliary:
+            proof = self.selected.get(target) if auxiliary or entry.get("statement") else None
+            if auxiliary:
+                entry = {"target": target, "kind": "auxiliary", **{
+                    k: auxiliary[k] for k in ("statement", "module", "open", "additional_import")
+                    if k in auxiliary
+                }}
             return {
                 **{k: v for k, v in entry.items() if k not in ("proof", "proof_modules")},
+                **summary,
                 "category": "relation" if "relation" in entry else entry["kind"],
-                "assessment": "Proof selection only. Verification requires replay.",
+                "assessment": "Receipt metadata only. Export digests require replay.",
                 "expectation": None,
+                "statement": entry.get("statement"),
                 "current_proof": self._evidence(proof) if proof else None,
                 "candidates": [],
             }
         if "expectation" in entry:
             region, criterion = Region.of(entry, self.models), entry["criterion"]
-            category = "registered" if target in self.registered else "corollary"
+            category = "registered" if task else "corollary"
+        elif task:
+            region, criterion = Region.of(task, self.models), task["criterion"]
+            category = "draft" if task.get("draft") else "registered"
         elif choices:
             region, criterion = choices[0].region, choices[0].criterion
-            category = "draft" if target in self.drafts else "unstated"
+            category = "unstated"
+            summary["stage"] = "unstated"
         else:
             raise ValueError(
                 f"unknown result target {target}. Find the target ID in "
@@ -235,7 +260,7 @@ class Survey:
         # original proof? Forbid reuse of the goal at *any* depth.
         inputs = {name for trial in choices for name in trial.inputs}
         proofs = independent_inputs(target, inputs, self.routes, self.roots, self.expectations)
-        hand = self.selected.get(target)
+        hand = self.selected.get(target) if "statement" in entry else None
         current = self._evidence(hand) if hand and hand.term else None
         if not current and "proof" in entry:
             current = {
@@ -245,9 +270,10 @@ class Survey:
             }
         return {
             "target": target,
+            **summary,
             "assessment": (
-                "Completeness checks proof terms. Counterexamples and conflicts check "
-                "receipt metadata. Export digests require replay."
+                "Completeness checks proof terms. Evidence checks receipt metadata. "
+                "Export digests require replay."
             ),
             "category": category,
             "statement": entry.get("statement"),
@@ -255,7 +281,7 @@ class Survey:
             **asdict(region),
             "criterion": criterion,
             "expectation": entry.get("expectation")
-            or self.drafts.get(target, {}).get("expectation"),
+            or (task or {}).get("expectation"),
             "current_proof": current,
             "candidates": [self._describe(t, proofs) for t in choices],
         }
@@ -267,9 +293,10 @@ def main():
     )
     parser.add_argument("target", metavar="TARGET")
     parser.add_argument("--json", action="store_true", help="print structured evidence and gaps")
+    parser.add_argument("--lang", choices=("en", "zh"), default="en", help="source language")
     args = parser.parse_args()
     try:
-        report = Survey(generate.ROOT).explain(args.target)
+        report = Survey(generate.ROOT, language=args.lang).explain(args.target)
     except (OSError, TypeError, ValueError) as error:
         parser.error(str(error))
     if args.json:
@@ -280,10 +307,23 @@ def main():
             label += f", {report['expectation']}"
         print(f"{args.target} ({label})")
         if report["statement"]:
-            print(f"Statement: {report['statement']} in {report['module']}")
+            print(f"Statement: {report['statement']} in {report.get('module')}")
             proof = report["current_proof"]
             print("Proof:", proof["term"] if proof else "none registered or composed")
+        print("Stage:", report["stage"])
+        for key in ("registry", "document", "catalog", "missing"):
+            if report.get(key):
+                print(key.capitalize(), report[key])
         print(report["assessment"])
+        evidence = report["evidence"]
+        print("Record:", evidence["record"], *evidence["fields"])
+        for gap in evidence["upstream_gaps"]:
+            print("Upstream:", gap["target"], gap["reason"], *gap["fields"])
+            for route in gap["paths"]:
+                print(" ", " -> ".join(route))
+        for kind, users in report["users"].items():
+            if users:
+                print(kind.capitalize(), "users:", *users)
         for path in report["candidates"]:
             print(path["rule"], path["direction"], *path["premises"], "=>", path["expectation"])
             print(" ", path["status"], path["gaps"] or "")

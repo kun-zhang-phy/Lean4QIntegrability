@@ -4,7 +4,9 @@ English | [中文](README.zh.md)
 
 Use one `[[task]]` to state **what you expect a criterion to say about a model on one boundary and a nonempty subdomain, and why**. You can register a published theorem or a conjecture before proving it. See [expected results](../../STATUS.md#expected-results) for proof progress. If there is no direct entry, check [conclusions carried by relations](../../STATUS.md#conclusions-carried-by-relations) before registering a new one.
 
-You can also use the [expected result form](https://github.com/rainshed/Lean4QIntegrability/issues/new?template=expectation.yml). To reuse a result on another subdomain or criterion, see [model specializations](specializations.md) or [criterion relations](../../catalog/knowledge/README.md#relations-between-criteria).
+You can also use the [expected result form](https://github.com/rainshed/Lean4QIntegrability/issues/new?template=expectation.yml). To reuse a result on another subdomain or criterion, see [model specializations](specializations.md) or [criterion relations](relations/README.md#relations-between-criteria).
+
+For a conjecture use `scientific_status = "conjecture"`. A contributor gives the reason for the prediction and reviewers check its scope. Preserve that source even if a proof later settles the task. [Check the target](../../docs/local_setup.md#inspect-a-target) to see its current proof and verification records. Only a verified `holds` supports the label of its own criterion. A `fails` or `not_applicable` result supplies no opposite label.
 
 ## Register in three steps
 

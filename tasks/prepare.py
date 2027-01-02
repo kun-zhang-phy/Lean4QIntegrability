@@ -1,6 +1,6 @@
 """Prepare a registration for submission with one command (Python 3.11+).
 
-It serves a change to tasks/registry/ and a criterion relation in catalog/knowledge/.
+It checks registrations in tasks/registry/ and admitted claims in catalog/knowledge/.
 First every registered expected result and specialization is checked: the shape of
 the entry, then what it refers to in the catalogue.  The run stops there if anything is wrong,
 because everything below is derived from the registry.  Otherwise it brings the
@@ -30,6 +30,7 @@ from pathlib import Path
 import check_core
 import check_criteria
 import check_i18n
+import check_knowledge_catalog
 import check_models
 import check_references
 import check_relations
@@ -247,6 +248,16 @@ def prepare_registration(write):
 
     # 6. The literature library and every citation of it.
     failed = bool(check_references.report()) or failed
+
+    # A relation can still be a task. Only theorems listed in the catalog
+    # require complete evidence at this point.
+    if not failed:
+        for problem in check_knowledge_catalog.check(ROOT):
+            failed = True
+            say(f"知识库：{problem}", error=True)
+        if failed:
+            say("核对 tasks/registry/relations/ 与 catalog/knowledge/ 的正文、边界和验收记录。"
+                "修正后运行 python3 tasks/check_knowledge_catalog.py --check。", error=True)
 
     if failed:
         say("\n还有问题未解决，见上文。", error=True)

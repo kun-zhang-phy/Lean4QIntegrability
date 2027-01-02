@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import check_core
 import check_i18n
 import check_relations
 import expected_results
@@ -16,7 +17,7 @@ import relation_baseline
 import results_site
 import scoped
 import status
-from catalog_paths import specs
+from catalog_paths import selected_proof, specs
 
 
 MODEL_MODULE = "Lean4QIntegrability.Models.M.Conditions"
@@ -44,45 +45,15 @@ def write_model(root, basic, conditions, imports=True):
             path.write_text(lead + "namespace Lean4QIntegrability.M\n" + text)
 
 
-class ReceiptTests(unittest.TestCase):
-    """A receipt shows a proposition as verified only for the proof registered for it."""
-
-    TARGET = "M_C_periodic_full"
-    CLAIM = {"statement": "Tasks.M.C.periodic.full", "expectation": "holds", "boundary": "periodic"}
-
-    def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(status, "ROOT", self.root))
-        (self.root / "catalog/results").mkdir(parents=True)
-
-    def shown(self, registered, **fields):
-        """The receipt as the page shows it; a field given as None is left out of it."""
-        data = {"target": self.TARGET, "status": "verified", "proof": "@R.full"}
-        data |= self.CLAIM | fields
-        path = self.root / "catalog/results" / f"{self.TARGET}.json"
-        path.write_text(json.dumps({k: v for k, v in data.items() if v is not None}))
-        return status.receipt(self.TARGET, registered, **self.CLAIM)
-
-    def test_the_receipt_of_the_registered_proof_counts(self):
-        self.assertEqual(self.shown("@R.full"), f"catalog/results/{self.TARGET}.json")
-
-    def test_a_receipt_without_a_registered_proof_shows_nothing(self):
-        # Such a receipt once marked a proposition that nobody had proved as verified.
-        self.assertIsNone(self.shown(None, proof=None))
-        self.assertIsNone(self.shown(None))
-        self.assertIsNone(self.shown("@R.full", proof=None))
-
-    def test_a_receipt_of_another_proof_or_claim_shows_nothing(self):
-        self.assertIsNone(self.shown("@R.other"))
-        self.assertIsNone(self.shown("@R.full", statement="Tasks.M.C.periodic.other"))
-        self.assertIsNone(self.shown("@R.full", expectation="fails"))
-        self.assertIsNone(self.shown("@R.full", boundary="openFree"))
-        self.assertIsNone(self.shown("@R.full", status="failed"))
+def write_context(root):
+    (root / "lean-toolchain").write_text("test")
+    (root / "lake-manifest.json").write_text("{}")
 
 
 class CriterionCatalogTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        write_context(root)
         self.enterContext(patch.object(status, "ROOT", root))
         self.criteria = root / "catalog/criteria"
         self.criteria.mkdir(parents=True)
@@ -415,6 +386,7 @@ class ExpectedResultTests(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        write_context(self.root)
         for module in (status, generate):
             self.enterContext(patch.object(module, "ROOT", self.root))
         for folder in ("catalog/models", "catalog/criteria", "verifier", "tasks/registry"):
@@ -999,9 +971,11 @@ class RelationTests(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        write_context(self.root)
         for module in (status, generate):
             self.enterContext(patch.object(module, "ROOT", self.root))
-        for folder in ("catalog/models", "catalog/criteria", "catalog/knowledge", "verifier", "tasks/registry"):
+        for folder in ("catalog/models", "catalog/criteria", "catalog/knowledge",
+                       "verifier", "tasks/registry/relations"):
             (self.root / folder).mkdir(parents=True)
         (self.root / "verifier/targets.toml").write_text("")
         (self.root / "catalog/models/m.md").write_text(MODEL)
@@ -1031,7 +1005,7 @@ class RelationTests(unittest.TestCase):
         # Every relation writes its domain. Without one of its own, it is universal on the ring.
         if "[relation.domain]" not in more:
             more = UNIVERSAL + more
-        (self.root / "catalog/knowledge/link.toml").write_text(
+        (self.root / "tasks/registry/relations/link.toml").write_text(
             head + RELATION.format(kind=kind, extra=extra) + more
         )
 
@@ -1043,6 +1017,224 @@ class RelationTests(unittest.TestCase):
                 f'proof_module = "Lib.Proofs.{name}"\nproof = "@P.{name}"\n'
             )
 
+    def record(self, name, proof, module):
+        return {
+            **check_core.receipt_context(self.root), **generate.targets(self.root).get(name, {}),
+            "target": name, "proof": proof, "proof_module": module,
+            "challenge_sha256": "a" * 64, "proof_sha256": "b" * 64,
+            "checks": ["compareAt", "checkAxioms", "leanchecker --from-export"],
+            "seconds": 42,
+        }
+
+    def shown(self, registered, **fields):
+        """Read back an actual status row. Omit receipt fields set to None."""
+        self.register(ENTRY)
+        name = "M_C_periodic_all"
+        if registered:
+            self.prove(**{name: registered.removeprefix("@P.")})
+        record = self.record(name, "@P.all", "Lib.Proofs.all") | fields
+        path = self.root / f"catalog/results/{name}.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({k: v for k, v in record.items() if v is not None}))
+        [row] = status.collect()["claims"]
+        return row["receipt"]
+
+    def test_the_receipt_of_the_registered_proof_counts(self):
+        self.assertEqual(self.shown("@P.all"), "catalog/results/M_C_periodic_all.json")
+
+    def test_a_receipt_without_a_registered_proof_shows_nothing(self):
+        # Such a receipt once marked a proposition that nobody had proved as verified.
+        self.assertIsNone(self.shown(None, proof=None))
+        self.assertIsNone(self.shown(None))
+        self.assertIsNone(self.shown("@P.all", proof=None))
+
+    def test_a_receipt_of_another_proof_or_claim_shows_nothing(self):
+        self.assertIsNone(self.shown("@P.other"))
+        self.assertIsNone(self.shown("@P.all", statement="Tasks.M.C.periodic.other"))
+        self.assertIsNone(self.shown("@P.all", expectation="fails"))
+        self.assertIsNone(self.shown("@P.all", boundary="openFree"))
+        self.assertIsNone(self.shown("@P.all", status="failed"))
+
+    def test_controls_and_export_digest_shape_are_required_even_for_a_direct_proof(self):
+        controls = ["sorryAx", "unreviewedAssumption", "changed_statement"]
+        for control in controls:
+            with self.subTest(missing=control):
+                kept = [item for item in controls if item != control]
+                self.assertIsNone(self.shown("@P.all", rejected_controls=kept))
+        self.assertIsNone(self.shown("@P.all", proof_sha256="x" * 64))
+        self.assertIsNone(self.shown("@P.all", challenge_sha256="a" * 63))
+        # A plausible but forged digest can only be detected by replay.
+        self.assertIsNotNone(self.shown("@P.all", proof_sha256="c" * 64))
+
+    def test_specialization_receipt_matches_both_ends_without_affecting_selection(self):
+        self.register(SPECIALIZATION)
+        name = "M_periodic_gapped_specializes_M_all"
+        self.prove(**{name: "spec"})
+        original = self.record(name, "@P.spec", "Lib.Proofs.spec")
+        path = self.root / f"catalog/results/{name}.json"
+        path.parent.mkdir()
+        for changes, issue in (
+            ({}, None), ({"seconds": 5}, None),
+            ({"boundary": "openFree"}, "boundary"),
+            ({"general_condition": "gapped"}, "general_condition"),
+            (None, "missing receipt"), ({}, None),
+        ):
+            with self.subTest(changes=changes):
+                if changes is None:
+                    path.unlink()
+                else:
+                    path.write_text(json.dumps(original | changes))
+                problems = list(check_core.receipt_metadata_problems(root=self.root))
+                [row] = status.query(status.collect("en"), condition="gapped")["relations"]
+                report = explain.Survey(self.root).explain(name)
+                self.assertEqual(report["statement"], "Tasks.Specializations.M.periodic.gapped_to_M_all")
+                self.assertEqual(report["current_proof"]["term"], "@P.spec")
+                self.assertEqual(row["stage"], "proved" if issue else "verified")
+                if issue:
+                    self.assertEqual(len(problems), 1)
+                    self.assertIn(name, problems[0])
+                    self.assertIn(issue, problems[0])
+                else:
+                    self.assertEqual(problems, [])
+
+    def test_own_record_and_actual_premises_are_independent_of_alternative_routes(self):
+        self.register(ENTRY + ENTRY.replace('"all"', '"gapped"') + SPECIALIZATION)
+        self.relate()
+        edge = "M_periodic_gapped_specializes_M_all"
+        goal, premise, alternative = "M_D_periodic_gapped", "M_C_periodic_gapped", "M_D_periodic_all"
+        self.prove(M_C_periodic_all="all", M_C_periodic_gapped="gap", link_periodic="link",
+                   M_periodic_gapped_specializes_M_all="spec")
+        index = generate.targets()
+        registrations = generate.proofs(self.root)
+        self.assertEqual(index[goal]["derived"], {"from": premise, "relation": "link_periodic"})
+        results = self.root / "catalog/results"
+        results.mkdir()
+        for name, entry in index.items():
+            choice = selected_proof(registrations.get(name, {}), entry)
+            data = self.record(name, choice["proof"], choice["proof_module"])
+            (results / f"{name}.json").write_text(json.dumps(data))
+
+        def check(missing):
+            self.assertEqual(generate.targets(), index)
+            state = status.collect("en")
+            [row] = [r for r in state["derived"] if r["target"] == goal]
+            chosen = explain.Survey(self.root).explain(goal)
+            inventory = relation_baseline.inventory(self.root)
+            self.assertEqual(chosen["current_proof"]["term"], index[goal]["proof"])
+            self.assertEqual(row["dependencies"], [premise, "link_periodic"])
+            affected = missing in (goal, premise, "link_periodic")
+            self.assertEqual(row["stage"], "proved" if affected else "verified")
+            for lang in ("en", "zh"):
+                localized = state if lang == "en" else status.collect(lang)
+                [query] = status.query(localized, target=goal)["derived"]
+                data = results_site.page_data(localized, {"C": "integrable", "D": "nonintegrable"}, lang)
+                [shown] = [r for r in data["results"] if r["target"] == goal]
+                for view in (query, chosen, shown):
+                    self.assertEqual(view["stage"], "proved" if affected else "verified")
+                    self.assertEqual(view["replay"], "not_checked")
+                    self.assertEqual(view["records"][premise],
+                                     None if missing == premise else f"catalog/results/{premise}.json")
+                self.assertEqual(shown["verification"], query["evidence"])
+                self.assertEqual(shown["steps"][goal], [premise, "link_periodic"])
+                page = status.render(localized, lang)
+                # C is registered twice and each registration implies D.
+                # Losing a used C or the common implication costs two results.
+                total = 2 if missing in (premise, "link_periodic") else 3 if missing in (goal, alternative) else 4
+                count = f"**{total} verified results**" if lang == "en" else f"**已验收成果共 {total} 项**"
+                self.assertIn(count, page)
+                if missing == premise:
+                    line = next(line for line in page.splitlines()
+                                if f"`{goal}` → `{premise}`" in line)
+                    self.assertIn(f"[matched](catalog/results/{goal}.json)", line)
+                    self.assertIn("missing", line)
+            self.assertEqual(row["receipt"], None if missing == goal else f"catalog/results/{goal}.json")
+            for source in (row["evidence"], chosen["evidence"], inventory["evidence"][goal]):
+                self.assertEqual(source["record"], "missing" if missing == goal else "matched")
+                if missing in (premise, "link_periodic"):
+                    self.assertEqual(source["upstream_gaps"], [{
+                        "target": missing, "reason": "missing", "fields": [],
+                        "paths": [[goal, missing]],
+                    }])
+                else:
+                    self.assertEqual(source["upstream_gaps"], [])
+            if missing and missing != goal:
+                issues = list(check_core.receipt_issues(root=self.root))
+                self.assertEqual(len(issues), 1)
+                issue = issues[0]
+                self.assertEqual(issue[:2], (missing, "missing"))
+                self.assertEqual(goal in issue[2], affected)
+                page = status.render(state, "en")
+                self.assertNotIn(f"verifier/check.py {goal} ", page)
+                if affected:
+                    self.assertIn(f"`{goal}` (check premises `{missing}`)", page)
+
+        check(None)
+        for name in (goal, premise, "link_periodic", alternative, edge):
+            with self.subTest(missing=name):
+                path = results / f"{name}.json"
+                original = path.read_bytes()
+                path.unlink()
+                try:
+                    check(name)
+                finally:
+                    path.write_bytes(original)
+        # Replacing the composition with a hand-written term removes all its
+        # dependencies. Discovery is unchanged and the old record is stale.
+        self.prove(M_D_periodic_gapped="hand")
+        report = explain.Survey(self.root).explain(goal)
+        self.assertEqual(report["steps"], {})
+        self.assertEqual(report["current_proof"]["term"], "@P.hand")
+        self.assertEqual(report["evidence"]["record"], "mismatch")
+        self.assertIn("proof", report["evidence"]["fields"])
+        self.assertIsNone(report["receipt"])
+        self.assertEqual(generate.targets()[goal]["origin"], index[goal]["origin"])
+        self.assertNotIn(goal, explain.Survey(self.root).explain(premise)["users"]["direct"])
+
+    def test_metadata_for_standalone_lemmas_and_damaged_records(self):
+        self.prove(Aux="aux")
+        path = self.root / "verifier/targets/Aux.toml"
+        path.write_text(path.read_text() + 'module = "Lib.E"\nstatement = "E.property"\n')
+        path = self.root / "catalog/results/Aux.json"
+        path.parent.mkdir()
+        data = self.record("Aux", "@P.aux", "Lib.Proofs.aux")
+        self.assertNotIn("statement", data)
+        for text, expected in (("{", "unreadable"), ("[]", "invalid"), (json.dumps(data), "matched")):
+            with self.subTest(expected=expected):
+                path.write_text(text)
+                [row] = status.collect()["lemmas"]
+                report = explain.Survey(self.root).explain("Aux")
+                inventory = relation_baseline.inventory(self.root)
+                self.assertEqual(row["stage"], "verified" if expected == "matched" else "proved")
+                self.assertEqual(report["category"], "auxiliary")
+                self.assertEqual(report["statement"], "E.property")
+                self.assertEqual(report["current_proof"]["term"], "@P.aux")
+                self.assertNotIn("Aux", inventory["summary"]["missing_receipts"])
+                for item in (row["evidence"], report["evidence"], inventory["evidence"]["Aux"]):
+                    self.assertEqual(item["record"], expected)
+                issues = list(check_core.receipt_issues(root=self.root))
+                self.assertEqual([kind for _, kind, _ in issues], [] if expected == "matched" else [expected])
+        path.rename(path.with_name("Unknown.json"))
+        self.assertEqual(relation_baseline.inventory(self.root)["summary"]["orphan_receipts"], ["Unknown"])
+        self.assertEqual({(name, kind) for name, kind, _ in check_core.receipt_issues(root=self.root)},
+                         {("Aux", "missing"), ("Unknown", "orphan")})
+
+    def test_failed_inapplicable_and_unproved_claims_remain_distinct(self):
+        self.register(ENTRY.replace('"holds"', '"fails"')
+                      + ENTRY.replace('"C"', '"D"').replace('"holds"', '"not_applicable"')
+                      + ENTRY.replace('"all"', '"gapped"'))
+        self.prove(M_C_periodic_all="neg", M_D_periodic_all="outside")
+        results = self.root / "catalog/results"
+        results.mkdir()
+        for name, term in (("M_C_periodic_all", "neg"), ("M_D_periodic_all", "outside")):
+            data = self.record(name, f"@P.{term}", f"Lib.Proofs.{term}")
+            (results / f"{name}.json").write_text(json.dumps(data))
+        for language in ("en", "zh"):
+            claims = status.query(status.collect(language), model="M")["claims"]
+            self.assertEqual({(r["expectation"], r["stage"], r["evidence"]["record"]) for r in claims}, {
+                ("fails", "verified", "matched"), ("not_applicable", "verified", "matched"),
+                ("holds", "stated", "unproved"),
+            })
+
     def test_inventory_discovers_new_ids_and_boundaries_including_missing_predicates(self):
         self.relate("implies", extra="true")
         before = relation_baseline.inventory(self.root)
@@ -1051,7 +1243,7 @@ class RelationTests(unittest.TestCase):
         row = before["relations"]["link"]["periodic"]
         self.assertEqual(row["missing"], [["hypotheses", "link", "periodic"]])
         self.assertEqual(row["system"], "ChainFamily")
-        self.assertEqual(row["definition"], "catalog/knowledge/link.toml")
+        self.assertEqual(row["definition"], "tasks/registry/relations/link.toml")
         self.cover()
         self.relate("implies", extra="true", more=UNIVERSAL.replace(
             '["periodic"]', '["periodic", "openFree"]'
@@ -1088,13 +1280,13 @@ class RelationTests(unittest.TestCase):
 
     def test_inventory_lists_duplicate_definitions_without_selecting_one(self):
         self.relate()
-        folder = self.root / "catalog/knowledge"
+        folder = self.root / "tasks/registry/relations"
         duplicate = folder / "again.toml"
         duplicate.write_bytes((folder / "link.toml").read_bytes())
         report = relation_baseline.inventory(self.root)
         self.assertEqual(
             report["duplicate_definitions"]["ids"]["link"],
-            ["catalog/knowledge/again.toml", "catalog/knowledge/link.toml"],
+            ["tasks/registry/relations/again.toml", "tasks/registry/relations/link.toml"],
         )
         self.assertNotIn("targets", report)
         duplicate.write_text(duplicate.read_text().replace('"link"', '"another"'))
@@ -1108,6 +1300,9 @@ class RelationTests(unittest.TestCase):
         self.relate()
         self.prove(link_periodic="link")
         folder = self.root / "catalog/knowledge"
+        (folder / "link.toml").write_text(
+            'id = "link"\nrelation = "link"\n[[claim]]\nkey = "q"\ntargets = ["link_periodic"]\n'
+        )
         en, zh = folder / "link.md", folder / "link.zh.md"
         en.write_text("# Link\n\nEnglish | [中文](link.zh.md)\n\nStable ID: `link`.\n")
         zh.write_text("# 关系\n\n[English](link.md) | 中文\n\n稳定 ID 为 `link`。\n")
@@ -1400,7 +1595,7 @@ class RelationTests(unittest.TestCase):
             self.assertEqual(generate.relations(), ({}, {}, []))
             self.assertEqual(generate.derivations(), [])
         # A missing domain is never read as universal, for any kind of relation.
-        link = self.root / "catalog/knowledge/link.toml"
+        link = self.root / "tasks/registry/relations/link.toml"
         for kind in ("implies", "excludes", "scope_le", "same_scope"):
             link.write_text(RELATION.format(kind=kind, extra="false"))
             self.assertEqual(generate.relations(), ({}, {}, []))
@@ -1414,10 +1609,53 @@ class RelationTests(unittest.TestCase):
                         more=UNIVERSAL + '[relation.hypotheses]\n' + row)
             self.assertEqual(generate.relations(), ({}, {}, []))
 
+    def test_document_moves_change_links_but_no_propositions_or_proofs(self):
+        self.relate(extra="true", more=UNIVERSAL.replace('["periodic"]', '["periodic", "openFree"]'))
+        self.cover()
+        self.register(ENTRY)
+        self.prove(cover_periodic="cover")
+        catalog = self.root / "catalog/knowledge"
+        before = generate.relations()
+        expected = generate.targets()
+        signatures = check_relations.units(before[2], check_relations.interface())
+        for move, destinations in (
+            ("task", ("tasks/registry/relations/link", "tasks/registry/relations/link")),
+            ("partial", ("catalog/knowledge/r", "tasks/registry/relations/link")),
+            ("complete", ("catalog/knowledge/r", "catalog/knowledge/r")),
+        ):
+            if move == "partial":
+                (catalog / "r.toml").write_text(
+                    'id = "Article"\nrelation = "link"\n[[claim]]\nkey = "a"\ntargets = ["link_periodic"]\n'
+                )
+            elif move == "complete":
+                text = (catalog / "r.toml").read_text()
+                (catalog / "r.toml").write_text(text.replace('"]', '", "link_openFree"]'))
+            for lang, suffix, hyp, conclusion in (
+                ("en", ".md", "Hypotheses", "Conclusion"), ("zh", ".zh.md", "前提", "结论")
+            ):
+                for doc in set(destinations):
+                    (self.root / (doc + suffix)).write_text(
+                        f"# {doc}\n\n## {hyp}\n\n1. {doc} {lang}\n\n## {conclusion}\n\n{lang} {doc}\n"
+                    )
+                state = status.collect(lang)
+                site = results_site.page_data(state, {"C": "integrable", "D": "integrable"}, lang)
+                for boundary, doc in zip(("periodic", "openFree"), destinations):
+                    [row] = [r for r in site["relations"] if r["target"] == f"link_{boundary}"]
+                    self.assertEqual(row["document"], doc + suffix)
+                    self.assertEqual(row["hypotheses"], f"1. {doc} {lang}")
+                    self.assertEqual(row["conclusion"], f"{lang} {doc}")
+                    self.assertIn(f"[`link`]({doc}{suffix})", status.render(state, lang))
+            self.assertEqual(expected, generate.targets())
+            self.assertEqual(before[:2], generate.relations()[:2])
+            self.assertEqual(signatures, check_relations.units(generate.relations()[2], check_relations.interface()))
+        (catalog / "r.toml").unlink()
+        self.assertEqual(expected, generate.targets())
+        self.assertEqual(generate.registered(self.root)[0][0].target, "M_C_periodic_all")
+
     def test_two_domains_and_an_explicit_cover_keep_independent_targets(self):
         self.relate(more=LOCAL)
         self.cover(COVER.split("[relation.domain]")[0] + LOCAL)
-        other = self.root / "catalog/knowledge/second.toml"
+        other = self.root / "tasks/registry/relations/second.toml"
         other.write_text(RELATION.format(kind="implies", extra="false").replace("link", "second") + UNIVERSAL)
         files, index, _ = generate.relations()
         self.assertEqual(len(files), 3)
@@ -1462,7 +1700,7 @@ class RelationTests(unittest.TestCase):
         self.assertIn("等待：判据 `D` 待形式化", status.render(status.collect()))
 
     def cover(self, source=COVER):
-        (self.root / "catalog/knowledge/cover.toml").write_text(source)
+        (self.root / "tasks/registry/relations/cover.toml").write_text(source)
 
     def formalize_both_boundaries(self, conditions):
         """Keep unrelated boundaries and missing module warnings out of Open work."""
@@ -1478,15 +1716,15 @@ class RelationTests(unittest.TestCase):
         self.formalize_both_boundaries(conditions=("all",))
         self.register(SPECIALIZATION)
         self.relate(extra="true")
-        (self.root / "catalog/knowledge/link.zh.md").touch()
+        (self.root / "tasks/registry/relations/link.zh.md").touch()
         for language, heading, nothing, domain, hypothesis, guide in (
             ("en", "Relations awaiting formalization", "Nothing is open at the moment.",
              "formalize subdomain `M.gapped`",
              "register the hypothesis predicate for `periodic` in `[relation.hypotheses]`",
-             "catalog/knowledge/README.md#relations-between-criteria"),
+             "tasks/registry/relations/README.md#relations-between-criteria"),
             ("zh", "待形式化的关系", "目前没有待做的工作。", "参数域 `M.gapped` 待形式化",
              "边界 `periodic` 的前提谓词待形式化，登记到 `[relation.hypotheses]`",
-             "catalog/knowledge/README.zh.md#判据之间的关系"),
+             "tasks/registry/relations/README.zh.md#判据之间的关系"),
         ):
             with self.subTest(language=language):
                 _, work = status_and_open_work(language)
@@ -1499,13 +1737,23 @@ class RelationTests(unittest.TestCase):
                 self.assertIn(f"(tasks/registry/specializations{suffix})", work)
                 self.assertIn("[`M.gapped` → `M.all`](tasks/registry/example.toml)", work)
                 self.assertIn(domain, work)
-                self.assertIn(f"[`link`](catalog/knowledge/link{suffix})", work)
+                self.assertIn(f"[`link`](tasks/registry/relations/link{suffix})", work)
                 self.assertIn(hypothesis, work)
+                name = "link_periodic"
+                [row] = status.query(status.collect(language), target=name)["relations"]
+                report = explain.Survey(self.root, language=language).explain(name)
+                for source in (report, row):
+                    self.assertEqual(source["stage"], "waiting")
+                    self.assertEqual(source["document"], "tasks/registry/relations/link" + suffix)
+                    self.assertEqual(source["registry"], "tasks/registry/relations/link.toml")
+                    self.assertEqual(source["missing"], [("hypotheses", "link", "periodic")])
+                    self.assertEqual(source["replay"], "not_checked")
+                    self.assertFalse(source.get("statement"))
 
     def test_open_work_lists_each_cover_boundary_and_a_relation_without_a_target(self):
         self.formalize(criteria="C")
         self.cover(COVER.replace('["periodic"]', '["periodic", "openFree"]'))
-        (self.root / "catalog/knowledge/cover.zh.md").touch()
+        (self.root / "tasks/registry/relations/cover.zh.md").touch()
         self.relate("excludes")
         for language, suffix, criterion, boundary in (
             ("en", ".md", "formalize criterion `D`", "formalize boundary `openFree` of model `M`"),
@@ -1513,13 +1761,13 @@ class RelationTests(unittest.TestCase):
         ):
             with self.subTest(language=language):
                 _, work = status_and_open_work(language)
-                cover = f"[`cover`](catalog/knowledge/cover{suffix})"
+                cover = f"[`cover`](tasks/registry/relations/cover{suffix})"
                 periodic, opened = [line for line in work.splitlines() if cover in line]
                 self.assertIn("`periodic`", periodic)
                 self.assertIn(criterion, periodic)
                 self.assertIn(criterion, opened)
                 self.assertIn(boundary, opened)
-                [link] = [line for line in work.splitlines() if "[`link`](catalog/knowledge/link.md)" in line]
+                [link] = [line for line in work.splitlines() if "[`link`](tasks/registry/relations/link.md)" in line]
                 self.assertIn(criterion, link)
                 self.assertNotIn("None", work)
 
@@ -1537,8 +1785,8 @@ class RelationTests(unittest.TestCase):
             with self.subTest(language=language):
                 _, work = status_and_open_work(language)
                 self.assertEqual(work.count("\n### "), 1)
-                self.assertIn(f"\n- [`cover`](catalog/knowledge/cover.md){cover}\n", work)
-                self.assertTrue(work.endswith(f"\n- [`link`](catalog/knowledge/link.md){link}"))
+                self.assertIn(f"\n- [`cover`](tasks/registry/relations/cover.md){cover}\n", work)
+                self.assertTrue(work.endswith(f"\n- [`link`](tasks/registry/relations/link.md){link}"))
 
     def test_formalized_relations_leave_only_the_proof_lists_open(self):
         self.formalize_both_boundaries(conditions=("all", "gapped"))
@@ -1547,11 +1795,9 @@ class RelationTests(unittest.TestCase):
         self.cover()
         self.prove(link_periodic="link", cover_periodic="cover")
         (self.root / "catalog/results").mkdir()
-        (self.root / "catalog/results/link_periodic.json").write_text(json.dumps({
-            "target": "link_periodic", "status": "verified", "proof": "@P.link",
-            "proof_module": "Lib.Proofs.link",
-            "statement": "Tasks.Relations.link.periodic", "boundary": "periodic",
-        }))
+        legacy = self.record("link_periodic", "@P.link", "Lib.Proofs.link")
+        del legacy["criteria"]  # Older binary records only give the two endpoints.
+        (self.root / "catalog/results/link_periodic.json").write_text(json.dumps(legacy))
         for language, heading in (("en", "Relations awaiting formalization"), ("zh", "待形式化的关系")):
             with self.subTest(language=language):
                 _, work = status_and_open_work(language)
@@ -1705,8 +1951,8 @@ class RelationTests(unittest.TestCase):
         for kind, (source, draft) in cases.items():
             for named in ("", 'verification_target = "custom"\n'):
                 with self.subTest(kind=kind, named=bool(named)):
-                    (self.root / "catalog/knowledge/cover.toml").unlink(missing_ok=True)
-                    (self.root / "catalog/knowledge/link.toml").unlink(missing_ok=True)
+                    (self.root / "tasks/registry/relations/cover.toml").unlink(missing_ok=True)
+                    (self.root / "tasks/registry/relations/link.toml").unlink(missing_ok=True)
                     self.register(source + draft + named)
                     self.cover() if kind == "covers" else self.relate()
                     self.prove(M_C_periodic_gapped="source", cover_periodic="cover", link_periodic="link")
@@ -1968,7 +2214,7 @@ class RelationTests(unittest.TestCase):
         goal = ENTRY.replace('"C"', '"D"').replace('"holds"', '"fails"')
         self.register(ENTRY + goal + 'verification_target = "custom"\n')
         self.relate("excludes")
-        (self.root / "catalog/knowledge/scope.toml").write_text(
+        (self.root / "tasks/registry/relations/scope.toml").write_text(
             RELATION.format(kind="same_scope", extra="false").replace("link", "scope")
             + UNIVERSAL
         )
@@ -2015,7 +2261,10 @@ class RelationTests(unittest.TestCase):
         })
         record = self.root / "catalog/results/custom.json"
         record.parent.mkdir()
-        data = dict(selected, target=target, proof_module=selected["proof_modules"], status="verified")
+        for dependency, term in zip(deps, ("all", "exclude", "scope"), strict=True):
+            stored = self.record(dependency, f"@P.{term}", f"Lib.Proofs.{term}")
+            (record.parent / f"{dependency}.json").write_text(json.dumps(stored))
+        data = self.record(target, selected["proof"], selected["proof_modules"])
         record.write_text(json.dumps(data))
         check("verified", selected["proof"], deps)
         record.write_text(json.dumps(data | {"proof_module": ["Lib.Stale"]}))
@@ -2099,7 +2348,7 @@ class RelationTests(unittest.TestCase):
         self.register(source + failed)
         self.relate("excludes")
         other = RELATION.replace('"link"', '"other"').replace('"D"', '"E"').replace('"C"', '"D"')
-        path = self.root / "catalog/knowledge/other.toml"
+        path = self.root / "tasks/registry/relations/other.toml"
         path.write_text(other.format(kind="implies", extra="false") + UNIVERSAL)
         before = relation_baseline.snapshot(self.root)
         target = "M_D_periodic_all"
@@ -2158,6 +2407,7 @@ class OverviewTests(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        write_context(self.root)
         self.enterContext(patch.object(status, "ROOT", self.root))
         for folder in ("catalog/models", "catalog/criteria", "verifier", "tasks/registry"):
             (self.root / folder).mkdir(parents=True)

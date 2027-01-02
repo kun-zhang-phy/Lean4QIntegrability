@@ -28,6 +28,12 @@
 
 如果改动超出 `guarded` 接受的数据文件范围，例如涉及工作流、检查工具或 `target.py`、`hooks.py` 等会执行的复核文件，合并检查要求仓库所有者从本仓库的分支发起 PR。接手改动时，链接原 PR 并注明贡献者。
 
+## 知识目录
+
+即使只改文章，`status` 作业也会执行[目录检查](../tasks/check_knowledge_catalog.py)，逐条核对结论所选证明、实际前提和各自的验收记录。`core` 作业独立重放证明。收录文章还须有[维护者的决定](../catalog/knowledge/README.zh.md)。
+
+每条判据关系只在[注册表](../tasks/registry/relations/README.zh.md)登记一次。`catalog/knowledge/` 中的文章引用关系 ID 和所收录的已验收目标。收录或撤下文章时，运行 `python3 tasks/check_knowledge_catalog.py --check` 检查当前文件。
+
 ## 签名检查
 
 [签名表](pull_requests.zh.md#需要签名的检查)列出了各复核流程的链接。检查 PR 时，各任务用 `--awaiting` 报告尚未签发、已签回执过期和等待签批的事项。清单非空时，单项检查可以通过，合并状态仍为等待。其他错误会导致检查失败。在 PR 以外的运行中，缺少签名也会导致检查失败。详见[输出格式](../tasks/awaiting.py)。

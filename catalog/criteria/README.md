@@ -11,7 +11,7 @@ Submit a Markdown file in `catalog/criteria/` specifying which systems the crite
 | Test cases (optional) | Simple cases and their expected conclusions | Test the formalized predicate |
 | Sources and rationale | References, changes and rationale for the label | Support review |
 
-Use the [knowledge base](../knowledge/README.md) for proof strategies, consequences and relations between criteria. Register claims about specific models as [expected results](../../tasks/registry/README.md#choose-the-expectation).
+Register [relations between criteria](../../tasks/registry/relations/README.md#relations-between-criteria) separately. Register claims about specific models as [expected results](../../tasks/registry/README.md#choose-the-expectation).
 
 ## What a criterion specifies
 
@@ -88,6 +88,8 @@ python3 tasks/check_criteria.py
 - **When editing clauses**, give each top-level ordered-list item its actual, unique number. The checker looks up clauses cited in registry summaries. Reviewers also check the effect of changes on those entries.
 
 Complete specifications go through [mathematical and admission review](../../docs/pull_requests.md#checks-that-need-a-signature). A shared catalog change triggers review of all complete criteria.
+
+The review runner signs the admission report and a human reviewer signs the decision on this criterion. To propose a verified theorem for the [theorem catalog](../../catalog/knowledge/README.md), explain its value and cite its targets in a separate nomination. Maintainers decide which theorems to include.
 
 ## After the merge
 
